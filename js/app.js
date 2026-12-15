@@ -25,9 +25,12 @@ let highlightEnabled = new Set(); // 有効な行の文字列
 const dropZone = document.getElementById("drop-zone");
 const cipherTextArea = document.getElementById("ciphertext");
 const fileInput = document.getElementById("file-input");
+let pendingReader = null;
 
 // ファイル読み込み処理を共通化
 function readFile(file) {
+  // Even a rejected selection supersedes the previously chosen file.
+  pendingReader = null;
   invalidateResults();
   if (file.size > 1024 * 1024) {
     showMessage('error.fileSize');
@@ -36,18 +39,23 @@ function readFile(file) {
   // テキストファイルかチェック
   if (file.type.startsWith("text/") || /\.txt$/i.test(file.name)) {
     const reader = new FileReader();
+    pendingReader = reader;
     
     reader.onload = (event) => {
+      if (pendingReader !== reader) return;
+      pendingReader = null;
       cipherTextArea.value = event.target.result;
       // 自動的に解析を開始
       document.getElementById("analyze-btn").click();
     };
     
     reader.onerror = () => {
+      if (pendingReader !== reader) return;
+      pendingReader = null;
       showMessage('error.fileRead');
     };
-    
-    reader.readAsText(file);
+
+    try { reader.readAsText(file); } catch { reader.onerror(); }
   } else {
     showMessage('error.fileType');
   }
@@ -60,10 +68,9 @@ dropZone.addEventListener("click", () => {
 
 // ファイル選択時のイベント
 fileInput.addEventListener("change", (e) => {
-  const files = e.target.files;
-  if (files.length > 0) {
-    readFile(files[0]);
-  }
+  const file = e.target.files[0];
+  fileInput.value = '';
+  if (file) readFile(file);
 });
 
 // ドラッグオーバー時のイベント
@@ -128,11 +135,15 @@ function invalidateResults() {
   renderGuide();
 }
 
-cipherTextArea.addEventListener('input', invalidateResults);
+cipherTextArea.addEventListener('input', () => {
+  pendingReader = null;
+  invalidateResults();
+});
 document.getElementById('ignore-spaces').addEventListener('change', invalidateResults);
 document.getElementById('max-keylength').addEventListener('change', invalidateResults);
 
 document.getElementById('analyze-btn').addEventListener('click', () => {
+  pendingReader = null;
   const raw = cipherTextArea.value;
   const lettersOnly = document.getElementById('ignore-spaces').checked;
   const chosenMax = Number(document.getElementById('max-keylength').value);

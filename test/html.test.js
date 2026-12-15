@@ -5,6 +5,52 @@ const path = require('node:path');
 const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
 const app = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8');
 
+test('delayed imports cannot replace a newer file, manual input, sample or file error', () => {
+  const readers = [];
+  const elements = new Map();
+  const element = () => ({
+    value: '', classList: { toggle() {} }, append() {}, appendChild() {}, replaceChildren() {},
+    addEventListener(name, fn) { this[name] = fn; }
+  });
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  };
+  const context = {
+    document: { getElementById: get, createElement: element, querySelector: get, querySelectorAll: () => [], addEventListener() {} },
+    RepeatSeqSamples: [{ id: 'sample', text: 'BUNDLED' }],
+    i18n: { initialize() {}, t: key => key },
+    FileReader: class { readAsText() { readers.push(this); } }
+  };
+  require('node:vm').runInNewContext(app, context);
+  const input = get('ciphertext');
+  const file = { name: 'test.txt', type: 'text/plain', size: 3 };
+  const select = () => get('file-input').change({ target: { files: [file] } });
+  const complete = (index, result) => readers[index].onload({ target: { result } });
+  const analyzed = [];
+  context.RepeatSeqCore = { normalize: value => { analyzed.push(value); return ''; } };
+  select();
+  select();
+  complete(1, 'NEW');
+  complete(0, 'OLD');
+  assert.equal(input.value, 'NEW');
+  select();
+  input.value = 'EDIT';
+  input.input();
+  complete(2, 'STALE');
+  assert.equal(input.value, 'EDIT');
+  select();
+  get('sample-select').value = 'sample';
+  get('sample-load').click();
+  complete(3, 'LATE');
+  assert.equal(input.value, 'BUNDLED');
+  assert.deepEqual(analyzed, ['NEW', 'BUNDLED']);
+  select();
+  context.readFile({ ...file, size: 1048577 });
+  readers[4].onerror();
+  assert.equal(get('input-message').textContent, 'error.fileSize');
+});
+
 test('sample loading, guide targets, accessible gap diagram and unique attributes', () => {
   for (const id of ['sample-select', 'sample-load', 'guide-section', 'guide-steps', 'gap-diagram', 'gap-description']) {
     assert.ok(html.includes(`id="${id}"`));
